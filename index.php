@@ -2,8 +2,8 @@
 // circular-dashboard.php
 // Ready-to-run single-file dashboard (PHP + HTML + CSS + JS)
 // Place this file in your webroot (e.g. /opt/lampp/htdocs/dashboard/circular-dashboard.php)
-// Default DB config (edit below):
-// Database: plans_db
+//
+// DB config is read from environment variables (see .env.example).
 // Table: daily_tasks
 // SQL to create the table (run once):
 /*
@@ -27,11 +27,64 @@ INSERT INTO daily_tasks (category, task, date, status) VALUES
 ('electrical','Revise transient analysis notes','2025-10-23',10);
 */
 
+// --------------- SECURITY -----------------
+// Suppress PHP error output in production; log instead
+ini_set('display_errors', '0');
+ini_set('log_errors', '1');
+error_reporting(E_ALL);
+
+// Security headers
+header('X-Frame-Options: DENY');
+header('X-Content-Type-Options: nosniff');
+header('Referrer-Policy: strict-origin-when-cross-origin');
+header('Permissions-Policy: camera=(), microphone=(), geolocation=()');
+
+// ---------- SESSION AUTH GATE -------------
+session_start();
+$dashPassword = getenv('DASHBOARD_PASSWORD');
+// When a password is configured, require authentication
+if ($dashPassword !== false && $dashPassword !== '') {
+    if (isset($_POST['_logout'])) {
+        session_destroy();
+        header('Location: ' . strtok($_SERVER['REQUEST_URI'], '?'));
+        exit;
+    }
+    if (!isset($_SESSION['authenticated']) || $_SESSION['authenticated'] !== true) {
+        if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['password'])) {
+            if (hash_equals($dashPassword, $_POST['password'])) {
+                session_regenerate_id(true);
+                $_SESSION['authenticated'] = true;
+            } else {
+                $loginError = 'Invalid password.';
+            }
+        }
+        if (!isset($_SESSION['authenticated']) || $_SESSION['authenticated'] !== true) {
+            // Render minimal login form and exit
+            ?>
+            <!doctype html>
+            <html lang="en"><head><meta charset="utf-8"><title>Login</title>
+            <style>body{font-family:system-ui;display:flex;align-items:center;justify-content:center;min-height:100vh;background:#f7f7f8}
+            form{background:#fff;padding:32px;border-radius:12px;box-shadow:0 4px 20px rgba(0,0,0,.08);text-align:center}
+            input[type=password]{padding:8px 12px;border:1px solid #ccc;border-radius:6px;width:220px}
+            button{padding:8px 16px;border:0;border-radius:6px;background:#264653;color:#fff;cursor:pointer;margin-top:8px}
+            .err{color:#b00;font-size:13px;margin-top:8px}</style></head>
+            <body><form method="post">
+            <h3>Dashboard Login</h3>
+            <input type="password" name="password" placeholder="Password" required autofocus><br>
+            <button type="submit">Log in</button>
+            <?php if (isset($loginError)): ?><div class="err"><?php echo htmlspecialchars($loginError); ?></div><?php endif; ?>
+            </form></body></html>
+            <?php
+            exit;
+        }
+    }
+}
+
 // ----------------- CONFIG -----------------
-$dbHost = 'localhost';
-$dbUser = 'root';
-$dbPass = '';
-$dbName = 'plans_db';
+$dbHost = getenv('DB_HOST') ?: 'localhost';
+$dbUser = getenv('DB_USER') ?: 'dashboard_user';
+$dbPass = getenv('DB_PASS') ?: '';
+$dbName = getenv('DB_NAME') ?: 'plans_db';
 // ------------------------------------------
 
 // categories we will display (6)
@@ -54,7 +107,8 @@ if (isset($_GET['d'])) {
 // connect
 $mysqli = new mysqli($dbHost, $dbUser, $dbPass, $dbName);
 if ($mysqli->connect_errno) {
-    $errorMsg = "DB connection failed: " . $mysqli->connect_error;
+    error_log('Dashboard DB connection failed: ' . $mysqli->connect_error);
+    $errorMsg = "Unable to connect to the database. Please check server configuration.";
     $tasks = [];
 } else {
     // prepare statement with IN list
@@ -88,7 +142,8 @@ if ($mysqli->connect_errno) {
         }
         $stmt->close();
     } else {
-        $errorMsg = "DB query prepare failed: " . $mysqli->error;
+        error_log('Dashboard DB query prepare failed: ' . $mysqli->error);
+        $errorMsg = "A database error occurred. Please try again later.";
         $tasks = [];
     }
 }
@@ -190,6 +245,9 @@ $icons = [
     <button class="toggle" onclick="goToday()">Today</button>
     <div style="width:12px"></div>
     <label class="toggle"><input type="checkbox" id="darkToggle" onchange="toggleDark(this.checked)" style="margin-right:6px">Dark</label>
+    <?php if (isset($_SESSION['authenticated']) && $_SESSION['authenticated'] === true): ?>
+      <form method="post" style="display:inline"><button class="toggle" name="_logout" value="1">Logout</button></form>
+    <?php endif; ?>
   </div>
 
   <?php if (isset($errorMsg)): ?>
@@ -235,7 +293,7 @@ $icons = [
   </div>
 
   <div style="font-size:13px;color:#555;max-width:720px;text-align:center">
-    Tip: Edit the DB connection at top of the file. Use the SQL in the comments to create the table if you haven't. You can update 'status' (0-100) to show progress.
+    Tip: Set DB credentials via environment variables (DB_HOST, DB_USER, DB_PASS, DB_NAME). Use the SQL in the comments to create the table. You can update 'status' (0-100) to show progress.
   </div>
 </div>
 
