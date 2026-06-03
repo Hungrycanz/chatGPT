@@ -27,6 +27,10 @@ INSERT INTO daily_tasks (category, task, date, status) VALUES
 ('electrical','Revise transient analysis notes','2025-10-23',10);
 */
 
+require_once __DIR__ . '/vendor/autoload.php';
+
+use App\DashboardHelper;
+
 // ----------------- CONFIG -----------------
 $dbHost = 'localhost';
 $dbUser = 'root';
@@ -34,22 +38,9 @@ $dbPass = '';
 $dbName = 'plans_db';
 // ------------------------------------------
 
-// categories we will display (6)
-$categories = [
-  'quran' => 'Quran Hifz Revision',
-  'project' => 'Project of the Week',
-  'subject' => 'Subject of the Day',
-  'book' => 'Book of the Day',
-  'religious' => 'Religious Book of the Day',
-  'electrical' => 'Past Knowledge (Electrical)'
-];
+$categories = DashboardHelper::getCategories();
 
-// date handling: allow ?d=YYYY-MM-DD to navigate days
-if (isset($_GET['d'])) {
-    $displayDate = date('Y-m-d', strtotime($_GET['d']));
-} else {
-    $displayDate = date('Y-m-d');
-}
+$displayDate = DashboardHelper::resolveDisplayDate($_GET['d'] ?? null);
 
 // connect
 $mysqli = new mysqli($dbHost, $dbUser, $dbPass, $dbName);
@@ -93,26 +84,13 @@ if ($mysqli->connect_errno) {
     }
 }
 
-// ensure each category has an entry (placeholder if missing)
-foreach ($categories as $key => $label) {
-    if (!isset($tasks[$key])) {
-        $tasks[$key] = ['task' => "(No task set)", 'status' => 0, 'notes' => ''];
-    }
-}
+$tasks = DashboardHelper::fillMissingTasks($categories, $tasks);
 
-// helper for previous / next dates
-$prevDate = date('Y-m-d', strtotime($displayDate . ' -1 day'));
-$nextDate = date('Y-m-d', strtotime($displayDate . ' +1 day'));
+$adjacent = DashboardHelper::getAdjacentDates($displayDate);
+$prevDate = $adjacent['prev'];
+$nextDate = $adjacent['next'];
 
-// map icons (unicode emoji) — you can replace with images or font icons
-$icons = [
-  'quran' => '📖',
-  'project' => '💻',
-  'subject' => '📚',
-  'book' => '📘',
-  'religious' => '🕌',
-  'electrical' => '🔌'
-];
+$icons = DashboardHelper::getIcons();
 
 ?>
 <!doctype html>
@@ -202,7 +180,7 @@ $icons = [
       $t = $tasks[$key]['task'];
       $s = intval($tasks[$key]['status']);
       $notes = $tasks[$key]['notes'];
-      $icon = isset($icons[$key]) ? $icons[$key] : '•';
+      $icon = DashboardHelper::iconFor($key);
     ?>
       <div class="circle-item item-<?php echo $i; ?>" id="<?php echo $key; ?>">
         <div class="icon"><?php echo $icon; ?></div>
@@ -214,9 +192,9 @@ $icons = [
                     a 15.9155 15.9155 0 0 1 0 31.831
                     a 15.9155 15.9155 0 0 1 0 -31.831" fill="none" stroke="#eee" stroke-width="2"></path>
           <?php
-            $pct = max(0, min(100, $s));
-            $dash = ($pct/100) * 100;
-            // stroke-dasharray uses percentage of circumference when viewBox 36
+            $progress = DashboardHelper::progressToDash($s);
+            $pct  = $progress['pct'];
+            $dash = $progress['dash'];
           ?>
           <path stroke-linecap="round" fill="none" stroke-width="2" stroke="rgba(42,157,143,0.95)" stroke-dasharray="<?php echo $dash; ?> 100" d="M18 2.0845 a 15.9155 15.9155 0 0 1 0 31.831 a 15.9155 15.9155 0 0 1 0 -31.831"></path>
         </svg>
@@ -228,7 +206,7 @@ $icons = [
     <?php $i++; endforeach; ?>
 
     <div class="center-circle">
-      <div class="date"><?php echo date('l, d M Y', strtotime($displayDate)); ?></div>
+      <div class="date"><?php echo DashboardHelper::formatDisplayDate($displayDate); ?></div>
       <div class="title">My Day</div>
     </div>
 
