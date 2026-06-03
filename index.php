@@ -46,7 +46,13 @@ $categories = [
 
 // date handling: allow ?d=YYYY-MM-DD to navigate days
 if (isset($_GET['d'])) {
-    $displayDate = date('Y-m-d', strtotime($_GET['d']));
+    $parsed = strtotime($_GET['d']);
+    if ($parsed === false) {
+        $errorMsg = "Invalid date parameter: " . htmlspecialchars($_GET['d']);
+        $displayDate = date('Y-m-d');
+    } else {
+        $displayDate = date('Y-m-d', $parsed);
+    }
 } else {
     $displayDate = date('Y-m-d');
 }
@@ -57,40 +63,48 @@ if ($mysqli->connect_errno) {
     $errorMsg = "DB connection failed: " . $mysqli->connect_error;
     $tasks = [];
 } else {
-    // prepare statement with IN list
     $placeholders = implode(',', array_fill(0, count($categories), '?'));
     $types = str_repeat('s', count($categories) + 1); // categories + date
 
-    // fetch rows for the date
     $sql = "SELECT category, task, status, notes FROM daily_tasks WHERE date = ? AND category IN ($placeholders)";
     $stmt = $mysqli->prepare($sql);
     if ($stmt) {
-        // bind params dynamically
         $params = array_merge([$displayDate], array_keys($categories));
-        $refs = [];
-        $refs[] = & $types;
-        // we need to use call_user_func_array with references
         $bind_names[] = $types;
         foreach ($params as $i => $param) {
             $bind_names[] = & $params[$i];
         }
-        // bind
-        call_user_func_array(array($stmt, 'bind_param'), $bind_names);
-        $stmt->execute();
-        $res = $stmt->get_result();
-        $tasks = [];
-        while ($row = $res->fetch_assoc()) {
-            $tasks[$row['category']] = [
-                'task' => $row['task'],
-                'status' => (int)$row['status'],
-                'notes' => $row['notes']
-            ];
+
+        $bindOk = call_user_func_array([$stmt, 'bind_param'], $bind_names);
+        if ($bindOk === false) {
+            $errorMsg = "DB bind failed: " . $stmt->error;
+            $tasks = [];
+        } elseif (!$stmt->execute()) {
+            $errorMsg = "DB query execution failed: " . $stmt->error;
+            $tasks = [];
+        } else {
+            $res = $stmt->get_result();
+            if ($res === false) {
+                $errorMsg = "DB result retrieval failed: " . $stmt->error;
+                $tasks = [];
+            } else {
+                $tasks = [];
+                while ($row = $res->fetch_assoc()) {
+                    $tasks[$row['category']] = [
+                        'task' => $row['task'],
+                        'status' => (int)$row['status'],
+                        'notes' => $row['notes']
+                    ];
+                }
+                $res->free();
+            }
         }
         $stmt->close();
     } else {
         $errorMsg = "DB query prepare failed: " . $mysqli->error;
         $tasks = [];
     }
+    $mysqli->close();
 }
 
 // ensure each category has an entry (placeholder if missing)
